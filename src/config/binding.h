@@ -208,6 +208,20 @@ namespace INIBinding
     template<class T> struct from
     {};
 
+    /// Special proxy-group rules consumed by applyMatcher()/groupGenerate().
+    /// They use the same "!!" prefix as the Clash extra parameters introduced
+    /// in 2ec39ec, so they must be excluded before treating a token as an extra.
+    static inline bool isReservedProxyGroupRule(const String &rule)
+    {
+        return startsWith(rule, "!!GROUP=")
+            || startsWith(rule, "!!GROUPID=")
+            || startsWith(rule, "!!INSERT=")
+            || startsWith(rule, "!!PROVIDER=")
+            || startsWith(rule, "!!TYPE=")
+            || startsWith(rule, "!!PORT=")
+            || startsWith(rule, "!!SERVER=");
+    }
+
     template<>
     struct from<ProxyGroupConfig>
     {
@@ -254,9 +268,19 @@ namespace INIBinding
                     continue;
                 }
 
+                StrArray reservedTailRules;
                 while(rules_upper_bound > 2 && startsWith(vArray[rules_upper_bound - 1], "!!"))
                 {
-                    std::string keyval = vArray[rules_upper_bound - 1].substr(2);
+                    const String &last = vArray[rules_upper_bound - 1];
+                    if(isReservedProxyGroupRule(last))
+                    {
+                        /// Keep reserved rules out of the extras parser, but do not
+                        /// let them shift the URL/interval fields of test groups.
+                        reservedTailRules.emplace_back(last);
+                        rules_upper_bound--;
+                        continue;
+                    }
+                    std::string keyval = last.substr(2);
                     auto eqpos = keyval.find('=');
                     if(eqpos != std::string::npos)
                         conf.Extras[keyval.substr(0, eqpos)] = keyval.substr(eqpos + 1);
@@ -274,26 +298,23 @@ namespace INIBinding
                     parseGroupTimes(vArray[rules_upper_bound + 1], &conf.Interval, &conf.Timeout, &conf.Tolerance);
                 }
 
-                for(unsigned int i = 2; i < rules_upper_bound; i++)
+                auto addRule = [&](const String &rule)
                 {
-                    if(startsWith(vArray[i], "!!PROVIDER="))
+                    if(startsWith(rule, "!!PROVIDER="))
                     {
-                        string_array list = split(vArray[i].substr(11), ",");
+                        string_array list = split(rule.substr(11), ",");
                         conf.UsingProvider.reserve(conf.UsingProvider.size() + list.size());
                         std::move(list.begin(), list.end(), std::back_inserter(conf.UsingProvider));
                     }
-                    else if(startsWith(vArray[i], "!!"))
-                    {
-                        std::string keyval = vArray[i].substr(2);
-                        auto eqpos = keyval.find('=');
-                        if(eqpos != std::string::npos)
-                            conf.Extras[keyval.substr(0, eqpos)] = keyval.substr(eqpos + 1);
-                        else
-                            conf.Extras[keyval] = "true";
-                    }
                     else
-                        conf.Proxies.emplace_back(std::move(vArray[i]));
-                }
+                        conf.Proxies.emplace_back(rule);
+                };
+
+                for(unsigned int i = 2; i < rules_upper_bound; i++)
+                    addRule(vArray[i]);
+                for(auto it = reservedTailRules.rbegin(); it != reservedTailRules.rend(); ++it)
+                    addRule(*it);
+
                 confs.emplace_back(std::move(conf));
             }
             return confs;
