@@ -3394,6 +3394,8 @@ void explodeAnyTLS(std::string anytls, Proxy &node) {
         remarks = add + ":" + port;
 
     alpnList = getUrlAlpnList(addition);
+    if (alpnList.empty())
+        alpnList.emplace_back("h2");
 
     fp = getUrlArg(addition, "fp");
     if (fp.empty())
